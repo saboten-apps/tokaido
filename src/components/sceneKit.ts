@@ -108,6 +108,41 @@ function plane(c: Ctx, w: number, d: number, color: number, x: number, y: number
   c.g.add(m)
   return m
 }
+function trapezoidBox(
+  c: Ctx,
+  wTop: number,
+  wBottom: number,
+  h: number,
+  depth: number,
+  color: number,
+  x = 0,
+  y = 0,
+  z = 0,
+): THREE.Mesh {
+  const geo = new THREE.BufferGeometry()
+  const wt2 = wTop * 0.5
+  const wb2 = wBottom * 0.5
+  const d2 = depth * 0.5
+  const vertices = new Float32Array([
+    -wb2, 0, d2,   wb2, 0, d2,   wt2, h, d2,   -wt2, h, d2,
+    wb2, 0, -d2,  -wb2, 0, -d2, -wt2, h, -d2,   wt2, h, -d2,
+    -wb2, 0, -d2, -wb2, 0, d2,  -wt2, h, d2,   -wt2, h, -d2,
+    wb2, 0, d2,    wb2, 0, -d2,  wt2, h, -d2,   wt2, h, d2,
+    -wt2, h, d2,   wt2, h, d2,   wt2, h, -d2,  -wt2, h, -d2,
+    -wb2, 0, -d2,  wb2, 0, -d2,  wb2, 0, d2,   -wb2, 0, d2,
+  ])
+  const indices: number[] = []
+  for (let i = 0; i < 6; i++) {
+    const o = i * 4
+    indices.push(o, o + 1, o + 2, o, o + 2, o + 3)
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(vertices, 3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  const m = new THREE.Mesh(geo, c.m(color))
+  m.position.set(x, y, z)
+  return m
+}
 function sprite(text: string, w: number, h: number, size: number): THREE.Sprite {
   const cv = document.createElement('canvas')
   cv.width = 640
@@ -435,14 +470,15 @@ export const BUILDERS: Record<string, Builder> = {
   sea(c, v) {
     if (v === 'kuwana') {
       // 桑名「七里渡口」の画面下半分に広く広がるベロ藍の濃淡の海
-      plane(c, 220, 65, 0x143c68, 0, 0.02, 10, 0.2) // 手前下半分の深いベロ藍
-      plane(c, 220, 35, 0x235284, 0, 0.025, 0, 0.2) // 中藍の層
-      plane(c, 220, 25, 0x3d709e, 0, 0.03, -14, 0.2) // 浅葱層
-      plane(c, 220, 4.0, 0xdfd3a8, 12, 0.035, -24, 1) // 遠景の岸辺・砂州
+      // 道を海面で覆い、手前・中・奥の3層の藍で一面の海原を表現
+      plane(c, 240, 50, 0x143c68, 0, 0.07, 12, 0.2) // 手前下半分の深いベロ藍
+      plane(c, 240, 36, 0x235284, 0, 0.075, -6, 0.2) // 中藍の層
+      plane(c, 240, 36, 0x386b99, 0, 0.08, -24, 0.2) // 浅葱層
+      plane(c, 240, 4.0, 0xdfd3a8, 16, 0.085, -34, 1) // 遠景の岸辺・砂州
       // 白波
       const waves: THREE.Mesh[] = []
-      for (let i = 0; i < 18; i++) {
-        const wv = box(c, 5.0 + c.rand() * 4, 0.04, 0.25, 0xe8f2f8, (c.rand() - 0.5) * 80, 0.04, -12 + c.rand() * 26)
+      for (let i = 0; i < 16; i++) {
+        const wv = box(c, 4.5 + c.rand() * 4, 0.04, 0.24, 0xe8f2f8, (c.rand() - 0.5) * 80, 0.09, -20 + c.rand() * 32)
         waves.push(wv)
       }
       c.effects.push((t) => waves.forEach((wv, i) => (wv.position.x += Math.sin(t * 0.9 + i) * 0.005)))
@@ -1868,63 +1904,80 @@ export const BUILDERS: Record<string, Builder> = {
     })
   },
   ship(c, _v) {
-    // 桑名「七里渡口」の主役：巨大な白一枚帆の千石船
-    // 帆は大きな白い面（船体より高く、大きく）、船体は低く細長い舟の形（先が少し反る）
+    // 桑名「七里渡口」の主役：大きな白い帆を張った千石船（弁才船）
+    // 帆は画面中央付近に、横幅が画面の4割以上ある大きな白い台形、高さは画面の6割ほど。
+    // 船体は帆の下に細長く低く、先が少し上に反る。画面の中に全体がおさまる。
     const shipGroup = new THREE.Group()
 
-    // 船体：低く細長い舟の形（長さ22、高さ1.25、幅3.4）
-    const hullLen = 22
-    const hullH = 1.25
-    const hullW = 3.4
+    // 船体：細長く低く（長さ18.0、高さ1.05、幅2.6）
+    const hullLen = 18.0
+    const hullH = 1.05
+    const hullW = 2.6
     const hull = new THREE.Mesh(new THREE.BoxGeometry(hullLen, hullH, hullW), c.m(0x6e4e2f))
-    hull.position.y = hullH * 0.5
-    // 先が少し反る舳先（ConeGeometryを少し上向きに角度をつけて反りを表現）
-    const bow = new THREE.Mesh(new THREE.ConeGeometry(hullW * 0.5, 4.2, 4), c.m(0x6e4e2f))
-    bow.rotation.z = -Math.PI / 2 + 0.18
+    hull.position.set(0, hullH * 0.5, 0)
+
+    // 先が少し上に反る舳先（右側：水面から反り上がる舟首）
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(hullW * 0.48, 3.6, 4), c.m(0x6e4e2f))
+    bow.rotation.z = -Math.PI / 2 + 0.24
     bow.rotation.x = Math.PI / 4
-    bow.position.set(hullLen * 0.5 + 1.6, hullH * 0.7, 0)
-    // 船尾
-    const stern = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, hullW * 0.95), c.m(0x5a3e24))
-    stern.position.set(-hullLen * 0.5 + 1.2, hullH + 0.3, 0)
+    bow.position.set(hullLen * 0.5 + 1.3, hullH * 0.65, 0)
+
+    // 船尾楼・舵床（左側：少し高くなった船尾構造）
+    const stern = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.5, hullW * 0.92), c.m(0x5a3e24))
+    stern.position.set(-hullLen * 0.5 + 1.2, hullH * 0.5 + 0.4, 0)
     shipGroup.add(hull, bow, stern)
 
-    // 帆柱（細く高く）
-    const mastH = 26
+    // 帆柱（細く高く、帆の裏側を支える）
+    const mastH = 15.2
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, mastH, 8), c.m(0x4a341e))
-    mast.position.set(0.8, mastH * 0.5 + 0.8, 0)
-    mast.rotation.z = -0.05
+    mast.position.set(0.2, mastH * 0.5 + 0.5, -0.15)
+    mast.rotation.z = -0.02
     shipGroup.add(mast)
 
-    // 帆：大きな白い面（船体より高く、大きく！）
-    const sailW = 16
-    const sailH = 21
-    const sail = new THREE.Mesh(new THREE.BoxGeometry(0.12, sailH, sailW), c.m(0xfaf7ee))
-    sail.position.set(0.8, 14.2, 0)
-    // 帆桁（上下）
-    const topYard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, sailW * 1.08, 6), c.m(0x3a2817))
-    topYard.rotation.x = Math.PI / 2
-    topYard.position.set(0.8, 24.5, 0)
-    const btmYard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, sailW * 1.04, 6), c.m(0x3a2817))
-    btmYard.rotation.x = Math.PI / 2
-    btmYard.position.set(0.8, 3.8, 0)
-    shipGroup.add(sail, topYard, btmYard)
+    // 帆：大きな白い台形（上辺幅11.2、下辺幅13.8、高さ13.8）
+    const sailWTop = 11.2
+    const sailWBtm = 13.8
+    const sailH = 13.8
+    const sail = trapezoidBox(c, sailWTop, sailWBtm, sailH, 0.12, 0xffffff, 0, 1.65, 0)
+    shipGroup.add(sail)
+
+    // 帆の縦の筋（弁才船特有の布の継ぎ目）
+    for (let k = 1; k <= 5; k++) {
+      const u = k / 6
+      const xBtm = -sailWBtm * 0.5 + u * sailWBtm
+      const xTop = -sailWTop * 0.5 + u * sailWTop
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.08, sailH * 0.98, 0.14), c.m(0xe8e4d8))
+      seam.position.set((xBtm + xTop) * 0.5, 1.65 + sailH * 0.5, 0)
+      seam.rotation.z = -Math.atan2(xTop - xBtm, sailH)
+      shipGroup.add(seam)
+    }
+
+    // 帆桁（上下の桁：円柱）
+    const topYard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, sailWTop * 1.06, 6), c.m(0x3a2817))
+    topYard.rotation.z = Math.PI / 2
+    topYard.position.set(0, 1.65 + sailH + 0.05, 0)
+    const btmYard = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, sailWBtm * 1.05, 6), c.m(0x3a2817))
+    btmYard.rotation.z = Math.PI / 2
+    btmYard.position.set(0, 1.65 - 0.05, 0)
+    shipGroup.add(topYard, btmYard)
 
     // 船上の水夫たち
-    traveler(c, { x: 5.5, y: 1.2, z: 0.6, scale: 0.85, color: 0x243a5e, hat: true, motion: 'breathe' })
-    traveler(c, { x: -6.0, y: 1.8, z: -0.4, scale: 0.85, color: 0x8a3a2a, hat: false, motion: 'breathe' })
+    traveler(c, { x: 4.8, y: 1.15, z: -8.0, scale: 0.85, color: 0x243a5e, hat: true, motion: 'breathe' })
+    traveler(c, { x: -4.5, y: 1.45, z: -9.4, scale: 0.85, color: 0x8a3a2a, hat: false, motion: 'breathe' })
 
-    shipGroup.position.set(-7, 0.05, -7)
-    shipGroup.rotation.y = 0.32
+    // 船全体の位置（画面中央付近、右斜めに浮かぶ構図）
+    shipGroup.position.set(0.6, 0.08, -8.8)
+    shipGroup.rotation.y = 0.18
     c.g.add(shipGroup)
 
     c.effects.push((t) => {
-      shipGroup.rotation.z = Math.sin(t * 0.75) * 0.02
-      shipGroup.position.y = 0.05 + Math.sin(t * 0.75) * 0.05
+      shipGroup.rotation.z = Math.sin(t * 0.75) * 0.015
+      shipGroup.position.y = 0.08 + Math.sin(t * 0.75) * 0.04
     })
 
-    // 遠くに小さな帆船を2つ
-    for (const [bx, bz, bs] of [[-18, -34, 0.22], [-30, -46, 0.16]] as const) {
-      boat(c, bx, bz, 0.4, bs, true)
+    // 左奥に小さな帆船を2つ（遠くの海上に浮かぶ白帆）
+    for (const [bx, bz, bs] of [[-12, -28, 0.22], [-18, -36, 0.17]] as const) {
+      boat(c, bx, bz, 0.1, bs, true)
     }
   },
   honjin(c, v) {
