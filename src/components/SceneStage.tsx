@@ -35,10 +35,10 @@ interface Props {
 }
 
 const QS = new URLSearchParams(window.location.search)
-/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす）。?trees=real：枝葉のある木（軽量時は従来どおり） */
+/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす）。枝葉のある木が既定（?trees=off か ?lite=1 で、従来の円錐の木） */
 const SHOW_STATS = QS.has('stats')
 const LITE = QS.has('lite')
-const REAL_TREES = QS.get('trees') === 'real' && !LITE
+const REAL_TREES = QS.get('trees') !== 'off' && !LITE
 let cachedTrees: RealTreeKit | null = null
 
 function hash(s: string): number {
