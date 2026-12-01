@@ -111,6 +111,20 @@
 
 ## 記録（新しいものを上に）
 
+- 2026-12-01 **木のリアル化試作（Antigravity／デザイン）**：
+  - **ブランチ**：`antigravity/trees-1`（ベース：`ccr-abfd3fc6-lcu3t4` @ `0f43e69`）
+  - **コミット**：`b74951a` feat(scenes): 木のリアル化試作（`?trees=real` で松・杉を枝葉付き手続き型生成＋InstancedMesh LOD）
+  - **変更点**：
+    1. 自前の手続き型生成モジュール `src/components/trees.ts` を追加（`@dgreenheck/ez-tree` は unpacked 23.9MB の PBR 質感重視のため見送り、広重風 3 段 toon に合う軽量自前生成を採用）。`?trees=real`（かつ `?lite=1` でない）のときだけ `SceneStage.tsx` から動的 `import('./trees')` で読み込み（追加チャンク 11.88 kB / gzip 4.65 kB、`index-*.js` ほぼ変化なし）。`scenes.json` は未変更。
+    2. 松（`bigpine:lane`・`bigpine:bonfire`・`pinelane`・`pine`）：根張り＋S字に曲がる幹→横張り主枝→小枝を再帰生成し、平たい雲状の葉群を緑濃淡4色（頂点カラー＋3段 toon）で配置。吉原は左富士の視界を抜きつつ街道を覆う大松と遠景並木を構成。
+    3. 杉（`cedar`：箱根の山道・三島・岡部・坂下・鈴鹿峠）：まっすぐな幹＋段状の短い枝葉を輪生配置。
+    4. 軽量化：近景3種・遠景LOD2種の原型を `InstancedMesh` で使い回し、墨色の輪郭線は近景の幹・枝だけを1つの `LineSegments` にまとめて描画（葉には引かない）。
+  - **確認結果**：
+    - `npm run check`：oxlint 0/0、vitest 15 files / 133 tests passed（全73場面の `?trees=real` Mesh 数 500 以下検証含む）、tsc & vite build 成功。
+    - `npm run test:e2e`：50 passed、`npm run test:e2e:online`：3 passed。
+    - `?stats=1`（390×664・SwiftShader）：吉原 描画 98→97回（-1）／三角形 3,556→15,407（+11,851）／19→7 FPS、`?trees=real&lite=1` は 51回／3,556／20 FPS（軽量フォールバック確認）。箱根の山道 描画 470→171回（-299）／三角形 6,086→20,640（+14,554）／9→11 FPS。浜松 描画 383→115回（-268）／三角形 6,232→18,845（+12,613）／15→14 FPS。箱根・関・京都 三条大橋の崩れなしを確認。
+  - **次にやること**：ユーザーによる比較確認と、`?trees=real` の既定化・他樹種（柳・竹・梅・紅葉）への展開判断。原の構図手直し（`antigravity/scenes-5`）は別作業。
+
 - 2026-12-01 **桑名の構図手直しを取り込み**（scenes-4 の 1コミット目のみ。`a814dfe`）：鳥居を外し、白い台形の帆の千石船を主役に、藍の海。**原（scenes-4 の 2コミット目）は取り込まない**：富士が小さくなり、雪の冠が山から浮いて見える（ローカルの `antigravity/scenes-4`、未push）。次：原を手直し（`antigravity/scenes-5`）。
 
 - 2026-11-20 **取り込み**：`antigravity/scenes-3`（scenes-2＝主役の風物・人と馬、scenes-3＝桑名・原・関・蒲原・箱根などの仕上げ）を、このブランチにマージ（`37be234`）。単体129・e2e50・online3 通過。未達：桑名（白い帆が主役にならない）、原（富士が暗い円錐で雪が見えない）。次：この2宿を `antigravity/scenes-4` で手直し。
