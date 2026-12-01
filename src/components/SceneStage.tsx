@@ -10,6 +10,7 @@ import scenesJson from '../data/scenes.json'
 import { PrintCard } from './parts'
 import { fadeMs } from './speed'
 import { MOODS, addWeather, buildMotifs, makeCtx, makePiece, outlineAll, skyDome, skyFor, toon, type Mood } from './sceneKit'
+import type { RealTreeKit } from './trees'
 import type { Weather } from '../engine'
 import type { BoardState, Player } from '../types/game'
 
@@ -34,9 +35,11 @@ interface Props {
 }
 
 const QS = new URLSearchParams(window.location.search)
-/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす） */
+/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす）。?trees=real：枝葉のある木（軽量時は従来どおり） */
 const SHOW_STATS = QS.has('stats')
 const LITE = QS.has('lite')
+const REAL_TREES = QS.get('trees') === 'real' && !LITE
+let cachedTrees: RealTreeKit | null = null
 
 function hash(s: string): number {
   let h = 2166136261
@@ -107,165 +110,183 @@ export default function SceneStage({ board, players, activeId, focusId, position
   useEffect(() => {
     const el = box.current
     if (!el || shown === null) return
-    const tile = board.tiles[shown]
-    const base: SceneDef = SCENES[tile.name] ?? { motifs: ['street'], mood: 'day' }
-    const def: SceneDef = weather === 'rain' && (base.mood === 'day' || base.mood === 'morning' || base.mood === 'dusk') ? { ...base, mood: 'rain' } : base
-    const region = REGIONS[regionAt(board, shown)]
-    const mood = MOODS[def.mood]
 
-    let renderer: THREE.WebGLRenderer
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: !LITE })
-    } catch {
-      el.textContent = '3D 表示にはWebGLが必要です。地図表示に切り替えてください。'
-      return
-    }
-    renderer.setPixelRatio(LITE ? 1 : Math.min(window.devicePixelRatio, 2))
-    el.appendChild(renderer.domElement)
-    renderer.domElement.setAttribute('data-testid', 'board3d-canvas')
+    const mount = (realTrees?: RealTreeKit): (() => void) => {
+      const tile = board.tiles[shown]
+      const base: SceneDef = SCENES[tile.name] ?? { motifs: ['street'], mood: 'day' }
+      const def: SceneDef = weather === 'rain' && (base.mood === 'day' || base.mood === 'morning' || base.mood === 'dusk') ? { ...base, mood: 'rain' } : base
+      const region = REGIONS[regionAt(board, shown)]
+      const mood = MOODS[def.mood]
 
-    const stops = skyFor(def.mood, region.sky)
-    const dome = skyDome(stops)
-    // 遠くは、地平の色にとける（霧の色＝地平の色）
-    const fogColor = new THREE.Color(stops.horizon)
-    renderer.setClearColor(new THREE.Color(stops.mid))
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color(stops.horizon)
-    scene.add(dome)
-    scene.fog = new THREE.Fog(fogColor, mood.near, mood.far)
-    scene.add(new THREE.HemisphereLight(def.mood === 'night' ? 0x6f86c8 : 0xfff6e0, 0x8a7a55, mood.hemi))
-    const sun = new THREE.DirectionalLight(mood.sunColor, mood.sun)
-    sun.position.set(def.mood === 'dusk' || def.mood === 'morning' ? -20 : -10, def.mood === 'dusk' ? 8 : 18, 8)
-    scene.add(sun)
-
-    const world = new THREE.Group()
-    scene.add(world)
-    const ctx = makeCtx(world, rng(hash(tile.name)), region, def.mood)
-    // 地面と道
-    const groundMat = toon(mood.ground ?? region.ground)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), groundMat)
-    ground.rotation.x = -Math.PI / 2
-    ground.position.set(0, -0.06, -40)
-    world.add(ground)
-    const grass = new THREE.Mesh(new THREE.PlaneGeometry(260, 120), toon(mood.ground ?? region.grass))
-    grass.rotation.x = -Math.PI / 2
-    grass.position.set(0, -0.05, -70)
-    world.add(grass)
-    const road = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.1, 80), toon(def.mood === 'snow' ? 0xdfe6ee : region.road))
-    road.position.set(0, 0.0, -24)
-    road.geometry.userData.noOutline = true
-    world.add(road)
-
-    buildMotifs(ctx, def.motifs)
-    if (!LITE) outlineAll(world)
-    if (mood.particles) addWeather(ctx, mood.particles)
-
-    // 駒：その場所にいる旅人だけを、手前に並べる
-    const pieces = new Map<string, THREE.Group>()
-    players.forEach((p, idx) => {
-      const g = makePiece(new THREE.Color(pieceColors[idx % pieceColors.length]))
-      if (!LITE) outlineAll(g)
-      world.add(g)
-      pieces.set(p.id, g)
-    })
-
-    const camera = new THREE.PerspectiveCamera(56, 1, 0.1, 260)
-    const resize = () => {
-      const w = el.clientWidth || 600
-      const h = el.clientHeight || 320
-      renderer.setSize(w, h, false)
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
-    }
-    resize()
-    const ro = new ResizeObserver(resize)
-    ro.observe(el)
-
-    let raf = 0
-    const t0 = performance.now()
-    let last = t0
-    let frames = 0
-    let lastStat = t0
-    const tick = () => {
-      const now = performance.now()
-      const t = (now - t0) / 1000
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      // カメラ：場面のはじめに、遠くから寄って、そのあとは、ゆっくり揺れる
-      const k = Math.min(1, t / 3)
-      const e = 1 - Math.pow(1 - k, 3)
-      const az = THREE.MathUtils.lerp(-0.95, -0.12, e) + (k >= 1 ? Math.sin(t * 0.25) * 0.09 : 0)
-      const R = THREE.MathUtils.lerp(42, 27, e)
-      const y = THREE.MathUtils.lerp(2.0, 4.8, e)
-      camera.position.set(Math.sin(az) * R, y, -9 + Math.cos(az) * R)
-      camera.lookAt(0, 5.2, -10)
-      dome.position.copy(camera.position)
-      // 旅人：その場所にいる人だけ、手前に並べる。道を歩く旅人は、遠ざかる。着いた旅人は、遠くから歩いてくる
-      const cur = live.current
-      const tr = travelRef.current
-      const walkingNow = tr !== null && now - tr.start < tr.ms + 150
-      const trp = walkingNow && tr ? Math.min(1, (now - tr.start) / tr.ms) : 0
-      let slot = 0
-      const here = cur.players.filter((p) => (cur.positions[p.id] ?? 0) === shown)
-      for (const p of cur.players) {
-        const g = pieces.get(p.id)
-        if (!g) continue
-        const present = (cur.positions[p.id] ?? 0) === shown
-        g.visible = present
-        if (!present) continue
-        const baseX = (slot - (here.length - 1) / 2) * 1.15 * 1.4 - 1.6 * 1.4
-        slot += 1
-        g.scale.setScalar(1.5)
-        const bob = Math.abs(Math.sin(t * 9)) * 0.14
-        if (walkingNow && tr && p.id === tr.playerId) {
-          const e = trp < 0.5 ? 2 * trp * trp : 1 - Math.pow(-2 * trp + 2, 2) / 2
-          g.position.set(baseX, 0.15 + bob, 2.4 + (-38 - 2.4) * e)
-          g.rotation.y = Math.PI
-        } else if (walkIn.current === p.id && t < 1.9) {
-          const q = Math.min(1, t / 1.9)
-          const e = 1 - Math.pow(1 - q, 2)
-          g.position.set(baseX, 0.15 + bob, -34 + (2.4 + 34) * e)
-          g.rotation.y = 0
-        } else {
-          if (walkIn.current === p.id && t >= 1.9) walkIn.current = null
-          g.position.set(baseX, 0.15 + (p.id === cur.activeId ? Math.abs(Math.sin(t * 4)) * 0.25 : 0), 2.4)
-          g.rotation.y = 0.35
-        }
+      let renderer: THREE.WebGLRenderer
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: !LITE })
+      } catch {
+        el.textContent = '3D 表示にはWebGLが必要です。地図表示に切り替えてください。'
+        return () => {}
       }
-      // 道を歩くあいだは、カメラも、前へ進む
-      if (trp > 0) {
-        camera.position.z -= trp * trp * 12
-        camera.lookAt(0, 5.2, -10 - trp * 16)
-      }
-      for (const fx of ctx.effects) fx(t, dt)
-      renderer.render(scene, camera)
-      frames += 1
-      if (SHOW_STATS && statsEl.current && now - lastStat >= 500) {
-        statsEl.current.textContent = `${Math.round((frames * 1000) / (now - lastStat))} FPS ／ 描画 ${renderer.info.render.calls} 回 ／ 三角形 ${renderer.info.render.triangles}${LITE ? ' ／ 軽量' : ''}`
-        frames = 0
-        lastStat = now
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    tick()
+      renderer.setPixelRatio(LITE ? 1 : Math.min(window.devicePixelRatio, 2))
+      el.appendChild(renderer.domElement)
+      renderer.domElement.setAttribute('data-testid', 'board3d-canvas')
 
-    return () => {
-      cancelAnimationFrame(raf)
-      ro.disconnect()
-      scene.traverse((o) => {
-        const m = o as THREE.Mesh
-        m.geometry?.dispose?.()
-        const mat = m.material as THREE.Material | THREE.Material[] | undefined
-        const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
-        for (const x of mats) {
-          ;(x as THREE.SpriteMaterial).map?.dispose?.()
-          x.dispose()
-        }
+      const stops = skyFor(def.mood, region.sky)
+      const dome = skyDome(stops)
+      // 遠くは、地平の色にとける（霧の色＝地平の色）
+      const fogColor = new THREE.Color(stops.horizon)
+      renderer.setClearColor(new THREE.Color(stops.mid))
+      const scene = new THREE.Scene()
+      scene.background = new THREE.Color(stops.horizon)
+      scene.add(dome)
+      scene.fog = new THREE.Fog(fogColor, mood.near, mood.far)
+      scene.add(new THREE.HemisphereLight(def.mood === 'night' ? 0x6f86c8 : 0xfff6e0, 0x8a7a55, mood.hemi))
+      const sun = new THREE.DirectionalLight(mood.sunColor, mood.sun)
+      sun.position.set(def.mood === 'dusk' || def.mood === 'morning' ? -20 : -10, def.mood === 'dusk' ? 8 : 18, 8)
+      scene.add(sun)
+
+      const world = new THREE.Group()
+      scene.add(world)
+      const ctx = makeCtx(world, rng(hash(tile.name)), region, def.mood, realTrees)
+      // 地面と道
+      const groundMat = toon(mood.ground ?? region.ground)
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), groundMat)
+      ground.rotation.x = -Math.PI / 2
+      ground.position.set(0, -0.06, -40)
+      world.add(ground)
+      const grass = new THREE.Mesh(new THREE.PlaneGeometry(260, 120), toon(mood.ground ?? region.grass))
+      grass.rotation.x = -Math.PI / 2
+      grass.position.set(0, -0.05, -70)
+      world.add(grass)
+      const road = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.1, 80), toon(def.mood === 'snow' ? 0xdfe6ee : region.road))
+      road.position.set(0, 0.0, -24)
+      road.geometry.userData.noOutline = true
+      world.add(road)
+
+      buildMotifs(ctx, def.motifs)
+      if (!LITE) outlineAll(world)
+      if (mood.particles) addWeather(ctx, mood.particles)
+
+      // 駒：その場所にいる旅人だけを、手前に並べる
+      const pieces = new Map<string, THREE.Group>()
+      players.forEach((p, idx) => {
+        const g = makePiece(new THREE.Color(pieceColors[idx % pieceColors.length]))
+        if (!LITE) outlineAll(g)
+        world.add(g)
+        pieces.set(p.id, g)
       })
-      dome.geometry.dispose()
-      ;(dome.material as THREE.Material).dispose()
-      renderer.dispose()
-      renderer.domElement.remove()
+
+      const camera = new THREE.PerspectiveCamera(56, 1, 0.1, 260)
+      const resize = () => {
+        const w = el.clientWidth || 600
+        const h = el.clientHeight || 320
+        renderer.setSize(w, h, false)
+        camera.aspect = w / h
+        camera.updateProjectionMatrix()
+      }
+      resize()
+      const ro = new ResizeObserver(resize)
+      ro.observe(el)
+
+      let raf = 0
+      const t0 = performance.now()
+      let last = t0
+      let frames = 0
+      let lastStat = t0
+      const tick = () => {
+        const now = performance.now()
+        const t = (now - t0) / 1000
+        const dt = Math.min(0.05, (now - last) / 1000)
+        last = now
+        // カメラ：場面のはじめに、遠くから寄って、そのあとは、ゆっくり揺れる
+        const k = Math.min(1, t / 3)
+        const e = 1 - Math.pow(1 - k, 3)
+        const az = THREE.MathUtils.lerp(-0.95, -0.12, e) + (k >= 1 ? Math.sin(t * 0.25) * 0.09 : 0)
+        const R = THREE.MathUtils.lerp(42, 27, e)
+        const y = THREE.MathUtils.lerp(2.0, 4.8, e)
+        camera.position.set(Math.sin(az) * R, y, -9 + Math.cos(az) * R)
+        camera.lookAt(0, 5.2, -10)
+        dome.position.copy(camera.position)
+        // 旅人：その場所にいる人だけ、手前に並べる。道を歩く旅人は、遠ざかる。着いた旅人は、遠くから歩いてくる
+        const cur = live.current
+        const tr = travelRef.current
+        const walkingNow = tr !== null && now - tr.start < tr.ms + 150
+        const trp = walkingNow && tr ? Math.min(1, (now - tr.start) / tr.ms) : 0
+        let slot = 0
+        const here = cur.players.filter((p) => (cur.positions[p.id] ?? 0) === shown)
+        for (const p of cur.players) {
+          const g = pieces.get(p.id)
+          if (!g) continue
+          const present = (cur.positions[p.id] ?? 0) === shown
+          g.visible = present
+          if (!present) continue
+          const baseX = (slot - (here.length - 1) / 2) * 1.15 * 1.4 - 1.6 * 1.4
+          slot += 1
+          g.scale.setScalar(1.5)
+          const bob = Math.abs(Math.sin(t * 9)) * 0.14
+          if (walkingNow && tr && p.id === tr.playerId) {
+            const e = trp < 0.5 ? 2 * trp * trp : 1 - Math.pow(-2 * trp + 2, 2) / 2
+            g.position.set(baseX, 0.15 + bob, 2.4 + (-38 - 2.4) * e)
+            g.rotation.y = Math.PI
+          } else if (walkIn.current === p.id && t < 1.9) {
+            const q = Math.min(1, t / 1.9)
+            const e = 1 - Math.pow(1 - q, 2)
+            g.position.set(baseX, 0.15 + bob, -34 + (2.4 + 34) * e)
+            g.rotation.y = 0
+          } else {
+            if (walkIn.current === p.id && t >= 1.9) walkIn.current = null
+            g.position.set(baseX, 0.15 + (p.id === cur.activeId ? Math.abs(Math.sin(t * 4)) * 0.25 : 0), 2.4)
+            g.rotation.y = 0.35
+          }
+        }
+        // 道を歩くあいだは、カメラも、前へ進む
+        if (trp > 0) {
+          camera.position.z -= trp * trp * 12
+          camera.lookAt(0, 5.2, -10 - trp * 16)
+        }
+        for (const fx of ctx.effects) fx(t, dt)
+        renderer.render(scene, camera)
+        frames += 1
+        if (SHOW_STATS && statsEl.current && now - lastStat >= 500) {
+          statsEl.current.textContent = `${Math.round((frames * 1000) / (now - lastStat))} FPS ／ 描画 ${renderer.info.render.calls} 回 ／ 三角形 ${renderer.info.render.triangles}${LITE ? ' ／ 軽量' : ''}`
+          frames = 0
+          lastStat = now
+        }
+        raf = requestAnimationFrame(tick)
+      }
+      tick()
+
+      return () => {
+        cancelAnimationFrame(raf)
+        ro.disconnect()
+        scene.traverse((o) => {
+          if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose()
+          const m = o as THREE.Mesh
+          m.geometry?.dispose?.()
+          const mat = m.material as THREE.Material | THREE.Material[] | undefined
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : []
+          for (const x of mats) {
+            ;(x as THREE.SpriteMaterial).map?.dispose?.()
+            x.dispose()
+          }
+        })
+        dome.geometry.dispose()
+        ;(dome.material as THREE.Material).dispose()
+        renderer.dispose()
+        renderer.domElement.remove()
+      }
+    }
+
+    if (!REAL_TREES) return mount(undefined)
+    if (cachedTrees) return mount(cachedTrees)
+
+    let cancelled = false
+    let cleanup: (() => void) | undefined
+    void import('./trees').then((mod) => {
+      cachedTrees = mod
+      if (!cancelled) cleanup = mount(mod)
+    })
+    return () => {
+      cancelled = true
+      cleanup?.()
     }
     // 場面を作り直すのは、止まる場所が変わったとき（旅人の位置・手番は live から読む）
     // eslint-disable-next-line react-hooks/exhaustive-deps

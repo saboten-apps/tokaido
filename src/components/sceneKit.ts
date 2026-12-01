@@ -3,6 +3,7 @@
 
 import * as THREE from 'three'
 import type { RegionDef } from '../engine'
+import type { RealTreeKit, TreeCtx } from './trees'
 
 export type Mood = 'day' | 'morning' | 'dusk' | 'night' | 'rain' | 'snow' | 'mist'
 
@@ -58,9 +59,11 @@ export interface Ctx {
   effects: Array<(t: number, dt: number) => void>
   /** 材質（同じ色は使い回す） */
   m: (color: number) => THREE.MeshToonMaterial
+  /** ?trees=real のときだけ渡されるリアル木ビルダー（未指定なら従来の木） */
+  realTrees?: RealTreeKit
 }
 
-export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, mood: Mood): Ctx {
+export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, mood: Mood, realTrees?: RealTreeKit): Ctx {
   const cache = new Map<number, THREE.MeshToonMaterial>()
   return {
     g,
@@ -68,6 +71,7 @@ export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, m
     region,
     mood,
     effects: [],
+    realTrees,
     m: (color) => {
       let x = cache.get(color)
       if (!x) {
@@ -77,6 +81,10 @@ export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, m
       return x
     },
   }
+}
+
+function treeCtx(c: Ctx): TreeCtx {
+  return { g: c.g, rand: c.rand, mood: c.mood, gradientMap: toonGradient(), effects: c.effects }
 }
 
 const RIVER_Z = -13
@@ -165,6 +173,10 @@ function sprite(text: string, w: number, h: number, size: number): THREE.Sprite 
 }
 
 function pine(c: Ctx, x: number, z: number, h: number): void {
+  if (c.realTrees) {
+    c.realTrees.buildPine(treeCtx(c), x, z, h)
+    return
+  }
   cyl(c, 0.12, 0.2, h * 0.55, 0x5e4328, x, h * 0.27, z, 6)
   cone(c, 0.9 + h * 0.1, h * 0.55, c.rand() < 0.5 ? 0x3b6a3a : 0x4f7d44, x, h * 0.62, z, 7)
   cone(c, 0.65 + h * 0.08, h * 0.45, 0x3f7040, x, h * 0.9, z, 7)
@@ -455,9 +467,17 @@ export const BUILDERS: Record<string, Builder> = {
     }
   },
   pinelane(c) {
+    if (c.realTrees) {
+      c.realTrees.buildPineLane(treeCtx(c))
+      return
+    }
     for (let z = 10; z > -46; z -= 2.6) for (const side of [-1, 1]) pine(c, side * (3.3 + c.rand() * 0.4), z, 3.2 + c.rand() * 1.6)
   },
   cedar(c) {
+    if (c.realTrees) {
+      c.realTrees.buildCedar(treeCtx(c))
+      return
+    }
     for (let i = 0; i < 80; i++) {
       const side = c.rand() < 0.5 ? -1 : 1
       const x = side * (4.2 + c.rand() * 12)
@@ -1835,6 +1855,10 @@ export const BUILDERS: Record<string, Builder> = {
     })
   },
   bigpine(c, v) {
+    if (c.realTrees) {
+      c.realTrees.buildBigPine(treeCtx(c), v)
+      return
+    }
     if (v === 'bonfire') {
       // 浜松「冬枯ノ図」の画面中央に堂々とそびえる大松
       const x = 3.8
