@@ -3,6 +3,7 @@
 
 import * as THREE from 'three'
 import type { RegionDef } from '../engine'
+import type { HouseCtx, HouseZone, RealHouseKit } from './houses'
 import type { RealTreeKit, TreeCtx } from './trees'
 
 export type Mood = 'day' | 'morning' | 'dusk' | 'night' | 'rain' | 'snow' | 'mist'
@@ -61,9 +62,20 @@ export interface Ctx {
   m: (color: number) => THREE.MeshToonMaterial
   /** ?trees=real のときだけ渡されるリアル木ビルダー（未指定なら従来の木） */
   realTrees?: RealTreeKit
+  /** ?houses=real のときだけ渡されるリアル家屋ビルダー（未指定なら従来の家） */
+  realHouses?: RealHouseKit
+  /** リアル家屋で主役建物（問屋・旅籠・茶屋・本陣）が占有した範囲 */
+  houseReserved: HouseZone[]
 }
 
-export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, mood: Mood, realTrees?: RealTreeKit): Ctx {
+export function makeCtx(
+  g: THREE.Group,
+  rand: () => number,
+  region: RegionDef,
+  mood: Mood,
+  realTrees?: RealTreeKit,
+  realHouses?: RealHouseKit,
+): Ctx {
   const cache = new Map<number, THREE.MeshToonMaterial>()
   return {
     g,
@@ -72,6 +84,8 @@ export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, m
     mood,
     effects: [],
     realTrees,
+    realHouses,
+    houseReserved: [],
     m: (color) => {
       let x = cache.get(color)
       if (!x) {
@@ -85,6 +99,10 @@ export function makeCtx(g: THREE.Group, rand: () => number, region: RegionDef, m
 
 function treeCtx(c: Ctx): TreeCtx {
   return { g: c.g, rand: c.rand, mood: c.mood, gradientMap: toonGradient(), effects: c.effects }
+}
+
+function houseCtx(c: Ctx): HouseCtx {
+  return { g: c.g, rand: c.rand, mood: c.mood, gradientMap: toonGradient(), reserved: c.houseReserved }
 }
 
 const RIVER_Z = -13
@@ -183,6 +201,10 @@ function pine(c: Ctx, x: number, z: number, h: number): void {
 }
 
 function house(c: Ctx, x: number, z: number, w: number, d: number, floors: number, side: number): void {
+  if (c.realHouses) {
+    c.realHouses.buildHouse(houseCtx(c), x, z, w, d, floors, side)
+    return
+  }
   const wall = c.rand() < 0.5 ? 0xe7dbbd : 0xd9c9a4
   box(c, w, 1.6 * floors, d, wall, x, 0.8 * floors, z)
   cone(c, Math.max(w, d) * 0.8, 1.2, 0x4b3d36, x, 1.6 * floors + 0.55, z, 4, Math.PI / 4)
@@ -458,6 +480,10 @@ type Builder = (c: Ctx, variant?: string, arg?: string) => void
 
 export const BUILDERS: Record<string, Builder> = {
   street(c, v) {
+    if (c.realHouses) {
+      c.realHouses.buildStreet(houseCtx(c), v)
+      return
+    }
     const len = v === 'long' ? 46 : 28
     for (let z = 6; z > 6 - len; z -= 3.6) {
       for (const side of [-1, 1]) {
@@ -934,6 +960,10 @@ export const BUILDERS: Record<string, Builder> = {
   },
   /** 京の町：両側に、格子の町家（二階建て）と、ならぶ軒の提灯。奥に東山 */
   machiya(c) {
+    if (c.realHouses) {
+      c.realHouses.buildMachiya(houseCtx(c))
+      return
+    }
     for (let z = 4; z > -34; z -= 3.4) for (const side of [-1, 1]) {
       const x = side * 6.2
       box(c, 4.2, 3.2, 3.0, side < 0 ? 0xcdb48c : 0xd8c5a0, x, 1.6, z)
@@ -948,6 +978,10 @@ export const BUILDERS: Record<string, Builder> = {
     }
   },
   teahouse(c, v) {
+    if (c.realHouses) {
+      c.realHouses.buildTeahouse(houseCtx(c), v)
+      return
+    }
     const isThatched = v === 'thatched'
     const wallCol = isThatched ? 0xd9c59c : 0xcfb58a
     const roofCol = isThatched ? 0x725b3e : 0x4b3d36
@@ -1068,6 +1102,17 @@ export const BUILDERS: Record<string, Builder> = {
     }
   },
   sekisho(c, v) {
+    if (c.realHouses) {
+      c.realHouses.buildSekisho(houseCtx(c), v)
+      if (v !== 'small') {
+        figure(c, 0x2b4a7a, -1.0, 0, -3.2, 1.0)
+        figure(c, 0x7a3a2e, 1.1, 0, -1.8, 1.0)
+        figure(c, 0x5b7a3a, -0.6, 0, 0.4, 1.0)
+        figure(c, 0x222222, 0.2, 0.55, -9.2, 1.15)
+        figure(c, 0x222222, -2.6, 0.55, -9.2, 1.15)
+      }
+      return
+    }
     if (v === 'small') {
       const z = -6
       const x = 4.2
@@ -1272,6 +1317,10 @@ export const BUILDERS: Record<string, Builder> = {
     }
   },
   inn(c) {
+    if (c.realHouses) {
+      c.realHouses.buildInn(houseCtx(c))
+      return
+    }
     box(c, 9, 2.4, 4.4, 0xcfb58a, -7.4, 1.2, -6)
     box(c, 9.4, 2.2, 4.8, 0xd9c9a4, -7.4, 3.5, -6)
     box(c, 9.8, 0.2, 1.4, 0x5a4636, -7.4, 2.45, -3.1)
@@ -2006,6 +2055,10 @@ export const BUILDERS: Record<string, Builder> = {
   },
   honjin(c, v) {
     if (v === 'maku') {
+      if (c.realHouses) {
+        c.realHouses.buildHonjin(houseCtx(c), v)
+        return
+      }
       // 関「本陣早立」の画面幅いっぱいに軒から垂れる白い幔幕（藍の円の家紋5個）
       const z = -6.5
       // 画面幅いっぱいに広がる本陣の大屋根と軒
@@ -2128,6 +2181,10 @@ export const BUILDERS: Record<string, Builder> = {
       return
     }
     if (v === 'shop') {
+      if (c.realHouses) {
+        c.realHouses.buildArimatsuShop(houseCtx(c))
+        return
+      }
       // 鳴海「名物有松絞」の絞り問屋（大きな藍の絞り暖簾と軒下の反物）
       const x = -5.8
       const z = -3.5

@@ -10,6 +10,7 @@ import scenesJson from '../data/scenes.json'
 import { PrintCard } from './parts'
 import { fadeMs } from './speed'
 import { MOODS, addWeather, buildMotifs, makeCtx, makePiece, outlineAll, skyDome, skyFor, toon, type Mood } from './sceneKit'
+import type { RealHouseKit } from './houses'
 import type { RealTreeKit } from './trees'
 import type { Weather } from '../engine'
 import type { BoardState, Player } from '../types/game'
@@ -35,11 +36,13 @@ interface Props {
 }
 
 const QS = new URLSearchParams(window.location.search)
-/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす）。枝葉のある木が既定（?trees=off か ?lite=1 で、従来の円錐の木） */
+/** ?stats=1：描画の速さ（FPS）を出す。?lite=1：軽量（アンチエイリアスなし・解像度を落とす）。枝葉のある木が既定（?trees=off か ?lite=1 で、従来の円錐の木）。?houses=real（非軽量時）で江戸の家屋セット */
 const SHOW_STATS = QS.has('stats')
 const LITE = QS.has('lite')
 const REAL_TREES = QS.get('trees') !== 'off' && !LITE
+const REAL_HOUSES = QS.get('houses') === 'real' && !LITE
 let cachedTrees: RealTreeKit | null = null
+let cachedHouses: RealHouseKit | null = null
 
 function hash(s: string): number {
   let h = 2166136261
@@ -111,7 +114,7 @@ export default function SceneStage({ board, players, activeId, focusId, position
     const el = box.current
     if (!el || shown === null) return
 
-    const mount = (realTrees?: RealTreeKit): (() => void) => {
+    const mount = (realTrees?: RealTreeKit, realHouses?: RealHouseKit): (() => void) => {
       const tile = board.tiles[shown]
       const base: SceneDef = SCENES[tile.name] ?? { motifs: ['street'], mood: 'day' }
       const def: SceneDef = weather === 'rain' && (base.mood === 'day' || base.mood === 'morning' || base.mood === 'dusk') ? { ...base, mood: 'rain' } : base
@@ -145,7 +148,7 @@ export default function SceneStage({ board, players, activeId, focusId, position
 
       const world = new THREE.Group()
       scene.add(world)
-      const ctx = makeCtx(world, rng(hash(tile.name)), region, def.mood, realTrees)
+      const ctx = makeCtx(world, rng(hash(tile.name)), region, def.mood, realTrees, realHouses)
       // 地面と道
       const groundMat = toon(mood.ground ?? region.ground)
       const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), groundMat)
@@ -275,14 +278,19 @@ export default function SceneStage({ board, players, activeId, focusId, position
       }
     }
 
-    if (!REAL_TREES) return mount(undefined)
-    if (cachedTrees) return mount(cachedTrees)
+    const needTrees = REAL_TREES && !cachedTrees
+    const needHouses = REAL_HOUSES && !cachedHouses
+    if (!needTrees && !needHouses) {
+      return mount(REAL_TREES ? cachedTrees ?? undefined : undefined, REAL_HOUSES ? cachedHouses ?? undefined : undefined)
+    }
 
     let cancelled = false
     let cleanup: (() => void) | undefined
-    void import('./trees').then((mod) => {
-      cachedTrees = mod
-      if (!cancelled) cleanup = mount(mod)
+    void Promise.all([
+      needTrees ? import('./trees').then((m) => (cachedTrees = m)) : Promise.resolve(cachedTrees),
+      needHouses ? import('./houses').then((m) => (cachedHouses = m)) : Promise.resolve(cachedHouses),
+    ]).then(([tMod, hMod]) => {
+      if (!cancelled) cleanup = mount(REAL_TREES ? tMod ?? undefined : undefined, REAL_HOUSES ? hMod ?? undefined : undefined)
     })
     return () => {
       cancelled = true
